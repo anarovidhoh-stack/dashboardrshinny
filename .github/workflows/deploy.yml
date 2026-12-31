@@ -22,7 +22,7 @@ jobs:
         with:
           packages: |
             any::shinylive
-      - name: Siapkan data, perbaiki geometri dan cache AI, lalu ekspor Shinylive
+      - name: Siapkan data, rapikan geometri per baris dan cache AI, lalu ekspor Shinylive
         shell: Rscript {0}
         run: |
           dir.create("data", showWarnings = FALSE)
@@ -37,25 +37,36 @@ jobs:
 
           txt <- paste(readLines("app.R", warn = FALSE, encoding = "UTF-8"), collapse = "\n")
 
-          # 1. Ubah GEOMETRYCOLLECTION menjadi MULTIPOLYGON agar diterima leaflet
+          # 1. Konversi GEOMETRYCOLLECTION ke MULTIPOLYGON per baris tanpa mengubah kolom atribut
           helper_poly <- paste(
             "to_multipolygon <- function(x) {",
-            "  g <- sf::st_collection_extract(x, 'POLYGON')",
-            "  g <- g[!sf::st_is_empty(g), ]",
-            "  sf::st_cast(g, 'MULTIPOLYGON')",
+            "  geom <- sf::st_geometry(x)",
+            "  fixed <- lapply(geom, function(g) {",
+            "    if (inherits(g, 'GEOMETRYCOLLECTION')) {",
+            "      polys <- sf::st_collection_extract(sf::st_sfc(g, crs = sf::st_crs(geom)), 'POLYGON')",
+            "      if (length(polys) == 0) return(sf::st_multipolygon())",
+            "      sf::st_cast(sf::st_union(polys), 'MULTIPOLYGON')[[1]]",
+            "    } else if (inherits(g, 'POLYGON')) {",
+            "      sf::st_cast(sf::st_sfc(g, crs = sf::st_crs(geom)), 'MULTIPOLYGON')[[1]]",
+            "    } else {",
+            "      g",
+            "    }",
+            "  })",
+            "  sf::st_geometry(x) <- sf::st_sfc(fixed, crs = sf::st_crs(geom))",
+            "  x",
             "}",
             sep = "\n"
           )
           txt <- paste(helper_poly, txt, sep = "\n\n")
           txt <- sub(
-            "st_make_valid()",
-            "st_make_valid() %>% to_multipolygon()",
+            "IDN_BBOX <- as.list(st_bbox(shp_indonesia))",
+            "shp_indonesia <- to_multipolygon(shp_indonesia)\nIDN_BBOX <- as.list(st_bbox(shp_indonesia))",
             txt,
             fixed = TRUE
           )
           txt <- sub(
-            "st_simplify(preserveTopology = TRUE, dTolerance = 0.01)",
-            "st_simplify(preserveTopology = TRUE, dTolerance = 0.01) %>% to_multipolygon()",
+            "JATENG_BBOX <- as.list(st_bbox(shp_jateng))",
+            "shp_jateng <- to_multipolygon(shp_jateng)\nJATENG_BBOX <- as.list(st_bbox(shp_jateng))",
             txt,
             fixed = TRUE
           )
