@@ -28,7 +28,8 @@ jobs:
           for (f in data_files) {
             if (file.exists(f)) file.rename(f, file.path("data", f))
           }
-          install.packages("shinylive", repos = "https://r-project.org")
+          cran_url <- paste0("https://", "cloud.", "r-project.org")
+          install.packages("shinylive", repos = cran_url)
           shinylive::export(appdir = ".", destdir = "_site")
       - uses: actions/upload-pages-artifact@v3
         with:
