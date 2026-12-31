@@ -1,0 +1,36 @@
+name: Deploy Shinylive to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+      - name: Siapkan folder data dan ekspor Shinylive
+        shell: Rscript {0}
+        run: |
+          dir.create("data", showWarnings = FALSE)
+          data_files <- c(
+            "data_jateng_ori.xlsx",
+            "38 Provinsi Indonesia - Kabupaten (1).json",
+            "ai_cache_jateng.rds"
+          )
+          for (f in data_files) {
+            if (file.exists(f)) file.rename(f, file.path("data", f))
+          }
+          install.packages("shinylive", repos = "https://r-project.org")
+          shinylive::export(appdir = ".", destdir = "_site")
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - uses: actions/deploy-pages@v4
