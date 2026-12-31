@@ -22,7 +22,7 @@ jobs:
         with:
           packages: |
             any::shinylive
-      - name: Siapkan folder data dan ekspor Shinylive
+      - name: Siapkan data, perbaiki geometri dan cache AI, lalu ekspor Shinylive
         shell: Rscript {0}
         run: |
           dir.create("data", showWarnings = FALSE)
@@ -34,6 +34,80 @@ jobs:
           for (f in data_files) {
             if (file.exists(f)) file.rename(f, file.path("data", f))
           }
+
+          txt <- paste(readLines("app.R", warn = FALSE, encoding = "UTF-8"), collapse = "\n")
+
+          # 1. Ubah GEOMETRYCOLLECTION menjadi MULTIPOLYGON agar diterima leaflet
+          helper_poly <- paste(
+            "to_multipolygon <- function(x) {",
+            "  g <- sf::st_collection_extract(x, 'POLYGON')",
+            "  g <- g[!sf::st_is_empty(g), ]",
+            "  sf::st_cast(g, 'MULTIPOLYGON')",
+            "}",
+            sep = "\n"
+          )
+          txt <- paste(helper_poly, txt, sep = "\n\n")
+          txt <- sub(
+            "st_make_valid()",
+            "st_make_valid() %>% to_multipolygon()",
+            txt,
+            fixed = TRUE
+          )
+          txt <- sub(
+            "st_simplify(preserveTopology = TRUE, dTolerance = 0.01)",
+            "st_simplify(preserveTopology = TRUE, dTolerance = 0.01) %>% to_multipolygon()",
+            txt,
+            fixed = TRUE
+          )
+
+          # 2. Dahulukan pembacaan ai_cache_jateng.rds sebelum cek GEMINI_API_KEY
+          lama_ai <- paste(
+            "generate_auto_ai_summary <- function(row_df, cluster_label, pair_df, active_vars = unname(CORE_VARS)) {",
+            "  api_key <- trimws(Sys.getenv(\"GEMINI_API_KEY\", \"\"))",
+            "  if (!nzchar(api_key)) {",
+            "    return(\"GEMINI_API_KEY belum terbaca. Isi file .Renviron di folder proyek lalu restart sesi R.\")",
+            "  }",
+            "  if (!requireNamespace(\"curl\", quietly = TRUE)) {",
+            "    return(\"Paket curl belum terpasang. Jalankan install.packages('curl') di Console.\")",
+            "  }",
+            "",
+            "  vars <- intersect(active_vars, names(VAR_LABELS))",
+            "  if (length(vars) == 0) vars <- unname(CORE_VARS)",
+            "  metode_info <- pilih_metode_statistik(vars)",
+            "",
+            "  pair_sig <- if (nrow(pair_df) > 0) paste(pair_df$pasangan, collapse = \"|\") else \"none\"",
+            "  cache_key <- paste(row_df$kode_wilayah[1], cluster_label, metode_info$kode, paste(vars, collapse = \",\"), pair_sig, \"v3\", sep = \"||\")",
+            "",
+            "  if (exists(cache_key, envir = ai_cache, inherits = FALSE)) {",
+            "    return(get(cache_key, envir = ai_cache, inherits = FALSE))",
+            "  }",
+            sep = "\n"
+          )
+          baru_ai <- paste(
+            "generate_auto_ai_summary <- function(row_df, cluster_label, pair_df, active_vars = unname(CORE_VARS)) {",
+            "  vars <- intersect(active_vars, names(VAR_LABELS))",
+            "  if (length(vars) == 0) vars <- unname(CORE_VARS)",
+            "  metode_info <- pilih_metode_statistik(vars)",
+            "",
+            "  pair_sig <- if (nrow(pair_df) > 0) paste(pair_df$pasangan, collapse = \"|\") else \"none\"",
+            "  cache_key <- paste(row_df$kode_wilayah[1], cluster_label, metode_info$kode, paste(vars, collapse = \",\"), pair_sig, \"v3\", sep = \"||\")",
+            "",
+            "  if (exists(cache_key, envir = ai_cache, inherits = FALSE)) {",
+            "    return(get(cache_key, envir = ai_cache, inherits = FALSE))",
+            "  }",
+            "",
+            "  api_key <- trimws(Sys.getenv(\"GEMINI_API_KEY\", \"\"))",
+            "  if (!nzchar(api_key)) {",
+            "    return(\"Ringkasan tersimpan tersedia untuk kombinasi wilayah dan pilar yang sudah di-cache.\")",
+            "  }",
+            "  if (!requireNamespace(\"curl\", quietly = TRUE)) {",
+            "    return(\"Ringkasan tersimpan tersedia untuk kombinasi wilayah dan pilar yang sudah di-cache.\")",
+            "  }",
+            sep = "\n"
+          )
+          txt <- sub(lama_ai, baru_ai, txt, fixed = TRUE)
+
+          writeLines(txt, "app.R", useBytes = TRUE)
           shinylive::export(appdir = ".", destdir = "_site")
       - uses: actions/upload-pages-artifact@v3
         with:
